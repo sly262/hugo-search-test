@@ -82,7 +82,7 @@ The snippet is the first part of the text, cut with an ellipsis. It does not sho
 
 ### 8. Scoping cannot use front matter, and templates cannot see it
 
-The `includes` and `excludes` matchers cover kind and path, not params, so a per-page opt-out flag (we had `exclude_search`) has no equivalent. Templates also cannot read the search config: `site.Config` exposes only Privacy and Services (*sandbox*). A theme that builds its own side file therefore cannot mirror the configured scope. **Suggestion:** a param-based matcher, or expose the search config to templates.
+The `includes` and `excludes` matchers cover kind, path, environment and sites, not front matter params, so a per-page opt-out flag (we had `exclude_search`) has no equivalent. Templates also cannot read the search config: `site.Config` exposes only Privacy and Services (*sandbox*). A theme that builds its own side file therefore cannot mirror the configured scope. **Suggestion:** a param-based matcher, or expose the search config to templates.
 
 ### 9. No sort or recency option
 
