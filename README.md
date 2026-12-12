@@ -6,7 +6,7 @@ Migrating a bilingual theme from FlexSearch to `site.SearchClient` · December 1
 
 We replaced a FlexSearch setup (a `home.json` output format, a vendored library and a web worker) with Hugo's built-in search on a bilingual (English and Swahili) site that has blog posts, multipage documents and a long constitution split into chapters. It works, and it removes a lot of code. Stemming, phrase queries, prefix matching, field weights on arbitrary params and heading-level records all behave well.
 
-A handful of behaviours needed workarounds or were surprising. Each is described below with how we saw it, a reproduction where we have one, and a suggestion. We tried to be exact about what we verified and what we only inferred.
+A handful of behaviours needed workarounds or were surprising. Each is described below with how we saw it, a reproduction where we have one, and a suggestion. We tried to be exact about what we verified and what we only inferred. Update: v0.172.1 fixed several of these, and the last section of this document records what we re-tested.
 
 ## How this was tested
 
@@ -127,3 +127,55 @@ In the client code we found only `limit`, `offset`, `groupByPage` and `filters`.
 ```
 
 To reproduce issue 1, create pages with the front matter combinations in the table, build with `fragments` on and then off, and read the fourth element of each record in `public/_search/meta.json`. To reproduce issue 2, create one page with six headings that each contain a word, one other page with the word, and call `search(word, { limit: 3, offset: 0, groupByPage: true })` followed by `offset: 3`.
+
+## Update: re-tested on v0.172.1
+
+Thank you for the quick fixes. We re-ran each reproduction above against v0.172.1 (standalone reproduction). The sections above describe v0.172.0.
+
+**Fixed (verified)**
+
+- **Issue 2, `groupByPage`:** `total` and paging now count pages. In the issue 2 setup (one page with six matching headings, four other pages), `total` is 5 pages, where v0.172.0 reported 11 records. `limit: 2` pages return the sets a and b, then c0 and c1, then c2, with no repeated page.
+- **Issue 5, prefix matching:** `revenue collectio` and `collectio` each return 9 results (0 on v0.172.0), so our client-side retry is no longer needed.
+- **Issue 1, snippet source in fragment mode:** a page with body text and a `description` now shows the description with fragments on, matching fragments off.
+- **Issue 4, `headings`:** it is now an explicit default field. With a custom `[search.fields]` map it is no longer added implicitly (it was weight 3 on v0.172.0), so it has to be listed to stay indexed. This also explains why headings = 0 had no effect in issue 3 on v0.172.0: it was ignored. On v0.172.1 it is respected (omitted or 0 folds heading text into content at body weight), but it did not change the ranking in our reproduction.
+
+**Still open**
+
+- **Snippet and `summary`:** with body text and a `summary` but no `description`, fragments on still shows the start of the body, while fragments off shows the summary.
+- **Issue 3, heading fragments:** with `title = 5` and `subTitle = 60` a heading record still outranked the `subTitle`-only pages (score 4.74 against 4.28), and `title = 3` was still needed. Moving `subTitle` from 10 to 200 changed the pages' score from 3.93 to 4.33, so the effect is small. The release notes mention field weight scaling and missing title handling. We saw no difference in this reproduction, and may not be exercising the case that fix targets.
+- **Issue 6, untitled pages:** `title` is still `""`, and `hierarchy` still has no entry for the page itself.
+- **Issue 4, replace versus merge:** a custom `[search.fields]` map still replaces the defaults (`keywords` is dropped).
+- **Issues 6 to 9:** page metadata in results, match-aware snippets, front matter scoping and config visibility, and sorting are unchanged as far as we can tell.
+
+## Follow-up: snippet order and a configurable source
+
+Related to gohugoio/hugo#15744, where the planned documentation lists the snippet fallback for page records as description, then intro body, then summary.
+
+### Snippet order differs from the planned order when `fragments` is off
+
+On v0.172.1, a page with body text and a `summary` but no `description` shows the summary when `fragments = false`, and the start of the body when `fragments = true`. The planned order would give the body start in both modes, unless "intro body" means something narrower than we are reading.
+
+Reproduction, one page:
+
+```toml
++++
+title = "Body and summary"
+summary = "SUMMARY text"
++++
+Real body text about giraffes.
+```
+
+With `[search] enable = true` and `fragments = false`, the fourth element of the record in `public/_search/meta.json` is `SUMMARY text`. With `fragments = true` it is `Real body text about giraffes.` The other combinations we tried (description with body, description or summary on a page with no body, body only) were consistent between the two modes.
+
+### Proposal: make the snippet source configurable
+
+Authors who write `summary` for list pages, or whose `description` exists only for SEO, cannot choose what a search result shows, and the outcome depends on `fragments`. A small setting would remove both problems:
+
+```toml
+[search]
+  # The first non-empty source wins. The default keeps today's behaviour.
+  snippet = ["description", "summary", "content"]
+  snippetLength = 150
+```
+
+This is separate from match-aware snippets, which would still be useful on top of it. If the page metadata change (`SearchOptions.SetMeta`) lands, themes could also carry their own excerpt in `meta`, but a configurable default would still serve themes that don't.
